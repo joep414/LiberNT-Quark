@@ -5,6 +5,7 @@ config PROFILE_I386
     value generic "Generic i386"
     value pc98    "NEC PC-9800 series"
     value xbox    "Original Xbox"
+    value quark   "Intel Quark X1000 (i586)"
     default generic
     depends ARCH=i386
     help
@@ -12,3 +13,7 @@ config PROFILE_I386
 
       NEC PC-9800 series and Original Xbox select their own HAL, boot loader
       and display drivers (the SARCH sub-architecture).
+
+      Intel Quark X1000 builds the PC target for the Pentium (i586)
+      instruction set, without CMOV, MMX or SSE, scheduled for the
+      Lakemont core.
