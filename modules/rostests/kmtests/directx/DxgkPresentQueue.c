@@ -721,6 +721,15 @@ TestDisplayOnlyDesktopMode(VOID)
 }
 
 static VOID
+TestCommitKeepsPinnedSource(VOID)
+{
+    ok_eq_bool(DxgkVidPnCoreCommitKeepsPinnedSource(TRUE, FALSE), TRUE);
+    ok_eq_bool(DxgkVidPnCoreCommitKeepsPinnedSource(TRUE, TRUE), TRUE);
+    ok_eq_bool(DxgkVidPnCoreCommitKeepsPinnedSource(FALSE, TRUE), TRUE);
+    ok_eq_bool(DxgkVidPnCoreCommitKeepsPinnedSource(FALSE, FALSE), FALSE);
+}
+
+static VOID
 TestSourceFormatRank(VOID)
 {
     ok_eq_ulong(DXGK_VIDPN_CORE_FORMAT_A8R8G8B8, 21UL);
@@ -791,6 +800,7 @@ START_TEST(DxgkPresentQueue)
     TestAdapterStartDeferral();
     TestSeededPathCount();
     TestDisplayOnlyDesktopMode();
+    TestCommitKeepsPinnedSource();
     TestSourceFormatRank();
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
