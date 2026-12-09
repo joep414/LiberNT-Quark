@@ -12,6 +12,7 @@ namespace
 {
 
 const ULONG LfsBufferPageCount = 32;
+const ULONG LfsTailCopyCount = 2;
 const ULONG LfsBufferHalf = 16;
 const ULONG LfsFirstBufferPage = 2;
 const ULONG LfsPageRecordEnd = 0x00000001;
@@ -188,6 +189,7 @@ private:
     ULONG PageDataOffset = 0;
     ULONGLONG LogSize = 0;
     ULONGLONG FirstLogPage = 0;
+    ULONG BufferPageCount = 0;
     ULONGLONG CurrentLsn = 0;
     ULONGLONG ClientRestartLsn = 0;
     ULONGLONG MftLcn = 0;
@@ -235,6 +237,7 @@ private:
     }
 
     NTSTATUS Prepare();
+    BOOLEAN TailCopyToBuffer(_Inout_ PLfsRecordPage Header, _In_ PUCHAR Page, _Out_ PULONGLONG Home) const;
     BOOLEAN ReadLogPage(_In_ ULONGLONG Offset, _Out_writes_bytes_(PageSize) PUCHAR Page);
     PUCHAR HomePage(_In_ ULONGLONG Home);
     PUCHAR FindStartPage(_In_ ULONGLONG Lsn, _In_ ULONGLONG Home, _In_ ULONG InPage, _Out_ LONG* Source);
@@ -366,7 +369,8 @@ LogRecovery::Prepare()
     LogSize = Area->FileSize;
     CurrentLsn = Area->CurrentLsn;
     ClientRestartLsn = Client->ClientRestartLsn;
-    FirstLogPage = (ULONGLONG)(LfsFirstBufferPage + LfsBufferPageCount) * PageSize;
+    BufferPageCount = Restart->MajorVersion >= 2 ? LfsBufferPageCount : LfsTailCopyCount;
+    FirstLogPage = (ULONGLONG)(LfsFirstBufferPage + BufferPageCount) * PageSize;
 
     if (SeqNumberBits < 4 || SeqNumberBits > 60 ||
         RecordHeaderLength != FIELD_OFFSET(LfsRecord, Data) ||
@@ -403,12 +407,12 @@ LogRecovery::Prepare()
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Buffers = new(PagedPool, TAG_LOG_FILE_SERVICE) UCHAR[LfsBufferPageCount * PageSize];
+    Buffers = new(PagedPool, TAG_LOG_FILE_SERVICE) UCHAR[BufferPageCount * PageSize];
     HomePages = new(PagedPool, TAG_LOG_FILE_SERVICE) UCHAR[2 * PageSize];
     if (!Buffers || !HomePages)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    for (ULONG Index = 0; Index < LfsBufferPageCount; Index++)
+    for (ULONG Index = 0; Index < BufferPageCount; Index++)
     {
         PUCHAR Page = Buffers + Index * PageSize;
         PLfsRecordPage Header = reinterpret_cast<PLfsRecordPage>(Page);
@@ -419,6 +423,12 @@ LogRecovery::Prepare()
         BufferValid[Index] = ReadLogPage((ULONGLONG)(LfsFirstBufferPage + Index) * PageSize, Page);
         if (!BufferValid[Index])
             continue;
+
+        if (BufferPageCount == LfsTailCopyCount &&
+            TailCopyToBuffer(Header, Page, &BufferHome[Index]))
+        {
+            continue;
+        }
 
         Offset = LsnToOffset(Header->LastLsnOrFileOffset);
         InPage = (ULONG)(Offset & (PageSize - 1));
@@ -431,6 +441,38 @@ LogRecovery::Prepare()
     }
 
     return STATUS_SUCCESS;
+}
+
+/* An LFS 1.x tail copy names its home page by file offset; store it the way 2.0 buffer pages carry it, by last LSN */
+BOOLEAN
+LogRecovery::TailCopyToBuffer(_Inout_ PLfsRecordPage Header,
+                              _In_ PUCHAR Page,
+                              _Out_ PULONGLONG Home) const
+{
+    ULONGLONG Offset = Header->LastLsnOrFileOffset;
+    ULONGLONG Lsn = Header->LastEndLsn;
+    ULONGLONG Next;
+    ULONG End = Header->NextRecordOffset;
+
+    *Home = NoLsn;
+    if (Offset < FirstLogPage || Offset >= LogSize || (Offset & (PageSize - 1)) != 0 ||
+        !(Header->Flags & LfsPageRecordEnd) || Lsn == 0 ||
+        End < PageDataOffset || End > PageSize)
+    {
+        return FALSE;
+    }
+
+    if (End + RecordHeaderLength <= PageSize)
+    {
+        Next = reinterpret_cast<PLfsRecord>(Page + End)->ThisLsn;
+        if (Next > Lsn && LsnToOffset(Next) == Offset + End)
+            Lsn = Next;
+    }
+
+    ASSERT(Lsn >= Header->LastEndLsn);
+    Header->LastLsnOrFileOffset = Lsn;
+    *Home = Offset;
+    return TRUE;
 }
 
 PUCHAR
@@ -475,7 +517,7 @@ LogRecovery::FindStartPage(_In_ ULONGLONG Lsn,
         BestLsn = reinterpret_cast<PLfsRecordPage>(Page)->LastLsnOrFileOffset;
     }
 
-    for (ULONG Index = 0; Index < LfsBufferPageCount; Index++)
+    for (ULONG Index = 0; Index < BufferPageCount; Index++)
     {
         if (!BufferValid[Index] || BufferHome[Index] != Home)
             continue;
@@ -529,7 +571,7 @@ LogRecovery::FindContinuationPage(_In_ ULONGLONG Home,
     PUCHAR Best = NULL;
     ULONGLONG BestLsn = 0;
 
-    for (LONG Source = SourceHome; Source < (LONG)LfsBufferPageCount; Source++)
+    for (LONG Source = SourceHome; Source < (LONG)BufferPageCount; Source++)
     {
         PLfsRecordPage Header;
         PUCHAR Page;
@@ -1059,7 +1101,7 @@ LogRecovery::Analyze()
     }
 
     Newest = CurrentLsn > ClientRestartLsn ? CurrentLsn : ClientRestartLsn;
-    for (ULONG Index = 0; Index < LfsBufferPageCount; Index++)
+    for (ULONG Index = 0; Index < BufferPageCount; Index++)
     {
         PLfsRecordPage Header = reinterpret_cast<PLfsRecordPage>(Buffers + Index * PageSize);
 

@@ -34,6 +34,15 @@ IsValidRestartPage(_In_ PLfsRestartPage Page,
     return TRUE;
 }
 
+static BOOLEAN
+IsCleanRestartPage(_In_ PLfsRestartPage Page)
+{
+    PLfsRestartArea Area = reinterpret_cast<PLfsRestartArea>(
+        reinterpret_cast<PUCHAR>(Page) + Page->RestartOffset);
+
+    return Area->ClientInUseList == 0xffff || (Area->Flags & LFS_RESTART_AREA_CLEAN);
+}
+
 static UINT64
 GetRestartPageLsn(_In_ PLfsRestartPage Page)
 {
@@ -256,7 +265,8 @@ LogFileService::InitializeLFS()
     ClientMajorVersion = SelectedPage->MajorVersion;
     ClientMinorVersion = SelectedPage->MinorVersion;
 
-    if (ClientMajorVersion == 2 && ClientMinorVersion == 0)
+    if ((ClientMajorVersion == 2 && ClientMinorVersion == 0) ||
+        (ClientMajorVersion == 1 && ClientMinorVersion == 1 && !IsCleanRestartPage(SelectedPage)))
     {
         SelectedRestartPage = SelectedPage;
         Status = PerformFileSystemRecovery();
@@ -287,7 +297,7 @@ LogFileService::InitializeLFS()
         goto Done;
     }
 
-    /* Only a 2.0 log is replayed: an older one is written to only if it says its volume was closed cleanly */
+    /* A 1.0 log is not replayed: it is written to only if it says its volume was closed cleanly */
     {
         PLfsRestartArea Area = reinterpret_cast<PLfsRestartArea>(
             reinterpret_cast<PUCHAR>(SelectedPage) + SelectedPage->RestartOffset);
