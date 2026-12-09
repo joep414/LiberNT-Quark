@@ -32,7 +32,6 @@ public:
 private:
 	HANDLE m_hStdOut;
 	HANDLE m_hStdIn;
-	HANDLE m_hStdError;
 	COORD m_CursorPosition;
 	COORD m_BufferSize;
 	WORD m_wAttributes;

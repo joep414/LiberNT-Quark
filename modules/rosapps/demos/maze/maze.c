@@ -127,8 +127,7 @@ static int grid_width, grid_height;
 static int state = 1, pathi = 0;
 
 static void
-set_maze_sizes (width, height)
-     int width, height;
+set_maze_sizes (int width, int height)
 {
   maze_size_x = width / grid_width;
   maze_size_y = height / grid_height;
@@ -225,9 +224,9 @@ initialize_maze()         /* draw the surrounding wall and start/end squares */
   end_dir = wall;
 }
 
-static int choose_door ();
-static long backup ();
-static void draw_wall ();
+static int choose_door (HDC hDC);
+static long backup (void);
+static void draw_wall (int, int, int, HDC);
 static void draw_solid_square(int, int, int, HDC, HBRUSH);
 static void enter_square(int, HDC, HBRUSH);
 
@@ -377,10 +376,7 @@ backup()                                                  /* back up a move */
 int bw;
 
 static void
-draw_solid_square(i, j, dir, hDC, hBrush)          /* draw a solid square in a square */
-     register int i, j, dir;
-     HDC hDC;
-	 HBRUSH hBrush;
+draw_solid_square(int i, int j, int dir, HDC hDC, HBRUSH hBrush)          /* draw a solid square in a square */
 {
   RECT rc;
 
@@ -452,9 +448,7 @@ draw_maze_border(HWND hWnd, HDC hDC)	/* draw the maze outline */
 
 
 static void
-draw_wall(i, j, dir, hDC)                                   /* draw a single wall */
-     int i, j, dir;
-	 HDC hDC;
+draw_wall(int i, int j, int dir, HDC hDC)                                   /* draw a single wall */
 {
   switch (dir) {
   case 0:

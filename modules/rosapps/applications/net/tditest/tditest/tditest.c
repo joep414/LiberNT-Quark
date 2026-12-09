@@ -714,7 +714,7 @@ NTSTATUS TdiReceiveDatagram(
 }
 
 
-VOID TdiSendThread(
+VOID NTAPI TdiSendThread(
     PVOID Context)
 /*
  * FUNCTION: Send thread
@@ -767,7 +767,7 @@ VOID TdiSendThread(
 }
 
 
-VOID TdiReceiveThread(
+VOID NTAPI TdiReceiveThread(
     PVOID Context)
 /*
  * FUNCTION: Receive thread
@@ -813,7 +813,7 @@ VOID TdiReceiveThread(
 }
 
 
-VOID TdiOpenThread(
+VOID NTAPI TdiOpenThread(
     PVOID Context)
 /*
  * FUNCTION: Open thread
@@ -854,7 +854,7 @@ VOID TdiOpenThread(
 }
 
 
-VOID TdiUnload(
+VOID NTAPI TdiUnload(
     PDRIVER_OBJECT DriverObject)
 /*
  * FUNCTION: Unload routine
