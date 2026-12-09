@@ -673,6 +673,7 @@ IntVideoPortFindAdapter(
     SYSTEM_BASIC_INFORMATION SystemBasicInfo;
     UCHAR AgainValue = FALSE;
     BOOL LegacyDetection = FALSE;
+    VP_INTERRUPT_REPORT BeforeFind;
 
     DeviceExtension = (PVIDEO_PORT_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
 
@@ -691,6 +692,9 @@ IntVideoPortFindAdapter(
     ConfigInfo.SystemIoBusNumber = DeviceExtension->SystemIoBusNumber;
     ConfigInfo.BusInterruptLevel = DeviceExtension->InterruptLevel;
     ConfigInfo.BusInterruptVector = DeviceExtension->InterruptVector;
+    BeforeFind.Present = DeviceExtension->InterruptPresent;
+    BeforeFind.Level = ConfigInfo.BusInterruptLevel;
+    BeforeFind.Vector = ConfigInfo.BusInterruptVector;
 
     Status = ZwQuerySystemInformation(SystemBasicInformation,
                                       &SystemBasicInfo,
@@ -805,7 +809,7 @@ IntVideoPortFindAdapter(
     /* FIXME: Allocate hardware resources for device. */
 
     /* Allocate interrupt for device. */
-    if (!IntVideoPortSetupInterrupt(DeviceObject, DriverExtension, &ConfigInfo))
+    if (!IntVideoPortSetupInterrupt(DeviceObject, DriverExtension, &ConfigInfo, &BeforeFind))
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Failure;
