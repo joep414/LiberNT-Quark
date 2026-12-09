@@ -21,7 +21,7 @@
 #define vsprintf_s(dst, size, format, ap) vsprintf(dst, format, ap)
 #define fopen_s(pfile, name, mode) ((*pfile = fopen(name, mode)), (*pfile != 0) ? 0 : -1)
 #define strcpy_s(dst, size, src) strncpy(dst, src, size)
-#define strcat_s(dst, size, src) strncat(dst, src, size)
+#define strcat_s(dst, size, src) strncat(dst, src, (size) - strlen(dst) - 1)
 
 #else
 #ifdef _MSC_VER
@@ -86,6 +86,8 @@ gapszTypeStrings[] =
 };
 
 #define MAX_PARAMETERS 64
+
+static BOOL (WINAPI *pSymSrvIsStore)(HANDLE, PCSTR);
 typedef struct _EXPORT
 {
     PSTR pszName;
@@ -194,7 +196,14 @@ InitDbgHelp(
     SymSetOptions(Options);
 
     /* Test if we can reach the MS symbol server */
-    if (!SymSrvIsStore(ghProcess, pszMsSymbolServer))
+    pSymSrvIsStore = (void*)GetProcAddress(GetModuleHandleA("dbghelp.dll"), "SymSrvIsStore");
+    if (!pSymSrvIsStore)
+    {
+        error("SymSrvIsStore() is not available.");
+        return FALSE;
+    }
+
+    if (!pSymSrvIsStore(ghProcess, pszMsSymbolServer))
     {
         error("Failed to connect to symbol server.");
         return FALSE;

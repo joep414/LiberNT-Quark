@@ -2,18 +2,25 @@
 #include <stdlib.h>
 #include <ctype.h>
 #define _WINVER 0x501
-#define SYMOPT_ALLOW_ABSOLUTE_SYMBOLS 0x00000800
 #include <windows.h>
 #include <shlwapi.h>
 #include <dbghelp.h>
 
 HANDLE hCurrentProcess;
+static BOOL (WINAPI *pSymEnumSymbolsForAddr)(HANDLE, DWORD64, PSYM_ENUMERATESYMBOLS_CALLBACK, PVOID);
 BOOL bX64;
 
 #define MAX_SYMBOL_NAME		1024
 
 BOOL InitDbgHelp(HANDLE hProcess)
 {
+	pSymEnumSymbolsForAddr = (void*)GetProcAddress(GetModuleHandleA("dbghelp.dll"), "SymEnumSymbolsForAddr");
+	if (!pSymEnumSymbolsForAddr)
+	{
+		printf("SymEnumSymbolsForAddr() is not available\n");
+		return FALSE;
+	}
+
 	if (!SymInitialize(hProcess, 0, FALSE))
 		return FALSE;
 
@@ -173,7 +180,7 @@ cont:
 		for (i = 0; i < dwServiceLimit; i++)
 		{
 			printf("0x%x:", i+0x1000);
-			SymEnumSymbolsForAddr(hProcess, (DWORD64)pdwEntries32[i], EnumSymbolsProc, (PVOID)(DWORD_PTR)pW32pArgumentTable[i]);
+			pSymEnumSymbolsForAddr(hProcess, (DWORD64)pdwEntries32[i], EnumSymbolsProc, (PVOID)(DWORD_PTR)pW32pArgumentTable[i]);
 			printf("\n");
 		}
 	}
@@ -184,7 +191,7 @@ cont:
 		for (i = 0; i < dwServiceLimit; i++)
 		{
 			printf("0x%x:", i+0x1000);
-			SymEnumSymbolsForAddr(hProcess, (DWORD64)pdwEntries64[i], EnumSymbolsProc, (PVOID)(DWORD_PTR)pW32pArgumentTable[i]);
+			pSymEnumSymbolsForAddr(hProcess, (DWORD64)pdwEntries64[i], EnumSymbolsProc, (PVOID)(DWORD_PTR)pW32pArgumentTable[i]);
 			printf("\n");
 		}
 	}
@@ -200,7 +207,7 @@ cont:
 		while (pfnSC64[i] != 0)
 		{
 			printf("0x%x:", i);
-			SymEnumSymbolsForAddr(hProcess, (DWORD64)pfnSC64[i], EnumSymbolsProc, (PVOID)-1);
+			pSymEnumSymbolsForAddr(hProcess, (DWORD64)pfnSC64[i], EnumSymbolsProc, (PVOID)-1);
 			printf("\n");
 			i++;
 		}
@@ -211,7 +218,7 @@ cont:
 		while (pfnSC32[i] != 0)
 		{
 			printf("0x%x:", i);
-			SymEnumSymbolsForAddr(hProcess, (DWORD64)pfnSC32[i], EnumSymbolsProc, (PVOID)-1);
+			pSymEnumSymbolsForAddr(hProcess, (DWORD64)pfnSC32[i], EnumSymbolsProc, (PVOID)-1);
 			printf("\n");
 			i++;
 		}

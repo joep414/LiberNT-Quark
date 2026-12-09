@@ -60,7 +60,7 @@ static PCSTR DetectTypeNames[] = { "None", "DetectInt13", "DetectExInt13", "Unkn
           ? DetectTypeNames[(DetectType)] \
           : DetectTypeNames[_countof(DetectTypeNames)-1] )
 
-#define GUID_FORMAT_STR "%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x"
+#define GUID_FORMAT_STR "%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x"
 #define GUID_ELEMENTS(Guid) \
     (Guid)->Data1, (Guid)->Data2, (Guid)->Data3, \
     (Guid)->Data4[0], (Guid)->Data4[1], (Guid)->Data4[2], (Guid)->Data4[3], \

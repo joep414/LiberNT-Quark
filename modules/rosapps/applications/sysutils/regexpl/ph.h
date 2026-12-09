@@ -31,7 +31,7 @@
 #ifdef _DEBUG
 #define VERIFY ASSERT
 #else
-#define VERIFY(e)	(e)
+#define VERIFY(e)	((void)(e))
 #endif
 
 #include <conio.h>

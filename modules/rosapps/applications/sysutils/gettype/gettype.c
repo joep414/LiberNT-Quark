@@ -242,8 +242,8 @@ _tmain (VOID)
 	LPOSVERSIONINFOEX osvi = NULL;
 	LPSERVER_INFO_102 pBuf102 = NULL;
 	LPTSTR * argv;
-	osvi = (LPOSVERSIONINFOEX)malloc(sizeof(LPOSVERSIONINFOEX));
-	pBuf102 = (LPSERVER_INFO_102)malloc(sizeof(LPSERVER_INFO_102));
+	osvi = (LPOSVERSIONINFOEX)malloc(sizeof(*osvi));
+	pBuf102 = (LPSERVER_INFO_102)malloc(sizeof(*pBuf102));
 
 	/* Get the command line correctly since it is unicode */
 	argv = CommandLineToArgvW(GetCommandLineW(), &argc);

@@ -16,7 +16,6 @@
 
 #include <stdio.h>
 #define _WINVER 0x501
-#define SYMOPT_ALLOW_ABSOLUTE_SYMBOLS 0x00000800
 #include <windows.h>
 #include <shlwapi.h>
 #include <dbghelp.h>
@@ -479,27 +478,27 @@ VOID
 PrintVariant(VARIANT *v)
 {
 //      printf("<vt%d>", v->n1.n2.vt);
-	switch (v->n1.n2.vt)
+	switch (V_VT(v))
 	{
 	case VT_I1:
-		printf("%d", (INT)v->n1.n2.n3.cVal);
+		printf("%d", (INT)V_I1(v));
 		break;
 	case VT_UI1:
-		printf("0x%x", (UINT)v->n1.n2.n3.cVal);
+		printf("0x%x", (UINT)V_I1(v));
 		break;
 	case VT_I2:
-		printf("%d", (UINT)v->n1.n2.n3.iVal);
+		printf("%d", (UINT)V_I2(v));
 		break;
 	case VT_UI2:
-		printf("0x%x", (UINT)v->n1.n2.n3.iVal);
+		printf("0x%x", (UINT)V_I2(v));
 		break;
 	case VT_INT:
 	case VT_I4:
-		printf("%d", (UINT)v->n1.n2.n3.lVal);
+		printf("%d", (UINT)V_I4(v));
 		break;
 	case VT_UINT:
 	case VT_UI4:
-		printf("0x%x", (UINT)v->n1.n2.n3.lVal);
+		printf("0x%x", (UINT)V_I4(v));
 		break;
 	}
 }

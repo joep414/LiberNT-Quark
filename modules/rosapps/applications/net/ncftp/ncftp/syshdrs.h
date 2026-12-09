@@ -90,7 +90,9 @@
 #	define STDERR_FILENO   2
 #endif
 
+#ifndef NDEBUG
 #define NDEBUG 1			/* For assertions. */
+#endif
 
 #if defined(HAVE_LONG_LONG) && defined(HAVE_OPEN64)
 #	define Open open64

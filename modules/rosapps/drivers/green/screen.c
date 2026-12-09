@@ -214,7 +214,11 @@ ScreenAddDevice(
 	DeviceExtension->Green = ((PGREEN_DRIVER_EXTENSION)IoGetDriverObjectExtension(DriverObject, DriverObject))->GreenMainDO;
 	((PGREEN_DEVICE_EXTENSION)DeviceExtension->Green->DeviceExtension)->ScreenFdo = Fdo;
 	DeviceExtension->PreviousBlue = PreviousBlue;
-	IoAttachDeviceToDeviceStack(PassThroughFdo ? PassThroughFdo : Fdo, Pdo);
+	if (PassThroughFdo && !IoAttachDeviceToDeviceStack(PassThroughFdo, Pdo))
+	{
+		Status = STATUS_NO_SUCH_DEVICE;
+		goto cleanup;
+	}
 
 	/* initialize screen */
 	DeviceExtension->Columns = 80;
@@ -248,7 +252,7 @@ ScreenAddDevice(
 cleanup:
 	if (!NT_SUCCESS(Status))
 	{
-		if (DeviceExtension)
+		if (DeviceExtension && DeviceExtension->VideoMemory)
 			ExFreePool(DeviceExtension->VideoMemory);
 		if (LowerDevice)
 			IoDetachDevice(LowerDevice);

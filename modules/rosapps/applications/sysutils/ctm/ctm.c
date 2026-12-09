@@ -103,7 +103,7 @@ void *PsaiRealloc(void *ptr, SIZE_T size) { return realloc(ptr, size); }
 void PsaiFree(void *ptr) { free(ptr); }
 
 // Prototypes
-unsigned int GetKeyPressed();
+unsigned int GetKeyPressed(int events);
 
 void GetInputOutputHandles()
 {
