@@ -769,6 +769,7 @@ DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
 }
 
 static BOOL g_composeDetached;
+static BOOL g_composeUnavailable;
 
 #define DWM_OCCLUDED_FRAME_MS 16
 
@@ -831,6 +832,14 @@ DwmComposeLoop(HANDLE hStopEvent)
     if (hdcScreen == NULL)
     {
         DwmLog("DWM: screen DC unavailable\n");
+        return;
+    }
+
+    if (!DwmGpuComposeOutputAvailable())
+    {
+        DwmLog("DWM: no Direct3D output on the primary display; the desktop draws directly\n");
+        g_composeUnavailable = TRUE;
+        ReleaseDC(NULL, hdcScreen);
         return;
     }
 
@@ -911,6 +920,8 @@ DwmComposeLoop(HANDLE hStopEvent)
     if (DwmGpuComposeInitialize(g_W, g_H))
         DwmLog("DWM: Direct3D composition enabled; GPU copy to scanout\n");
     gpuPreparing = DwmGpuComposePreparing();
+    if (!DwmGpuComposeIsActive() && !gpuPreparing)
+        DwmLog("DWM: Direct3D composition unavailable; the desktop draws directly\n");
 
     if (DwmSettingsRead(&Settings.Effects) != ERROR_SUCCESS)
         DwmLog("DWM: could not read effect preferences\n");
@@ -1024,6 +1035,12 @@ DwmComposeLoop(HANDLE hStopEvent)
             {
                 ++gpuRetryFailures;
             }
+        }
+
+        if (!DwmGpuComposeIsActive() && !gpuPreparing)
+        {
+            g_composeUnavailable = TRUE;
+            break;
         }
 
         if (g_refreshPeriodQpc != 0 && g_lastFrameQpc != 0)
@@ -1603,10 +1620,19 @@ DwmComposeLoop(HANDLE hStopEvent)
 DWORD WINAPI
 DwmCoreCompositorThread(LPVOID Parameter)
 {
+    ULONG Failures = 0;
+
     do
     {
         g_composeDetached = FALSE;
+        g_composeUnavailable = FALSE;
         DwmComposeLoop((HANDLE)Parameter);
-    } while (g_composeDetached && WaitForSingleObject((HANDLE)Parameter, 0) != WAIT_OBJECT_0);
+        if (!g_composeUnavailable)
+            Failures = 0;
+        else if (WaitForSingleObject((HANDLE)Parameter, DwmGpuRetryDelay(Failures)) == WAIT_OBJECT_0)
+            break;
+        else if (Failures < DWM_GPU_RETRY_MAX_DOUBLINGS)
+            ++Failures;
+    } while ((g_composeDetached || g_composeUnavailable) && WaitForSingleObject((HANDLE)Parameter, 0) != WAIT_OBJECT_0);
     return 0;
 }

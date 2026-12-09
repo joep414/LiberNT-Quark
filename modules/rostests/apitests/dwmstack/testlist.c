@@ -15,6 +15,7 @@ extern void func_caption_cache(void);
 extern void func_client_format(void);
 extern void func_composition_effects(void);
 extern void func_composition_info(void);
+extern void func_composition_output(void);
 extern void func_dcomp_detach(void);
 extern void func_destroy_frames(void);
 extern void func_event_poll(void);
@@ -32,6 +33,7 @@ extern void func_pointer_image(void);
 extern void func_remote_materials(void);
 extern void func_resize_frames(void);
 extern void func_scene_cache(void);
+extern void func_software_renderer(void);
 
 const struct test winetest_testlist[] =
 {
@@ -40,6 +42,7 @@ const struct test winetest_testlist[] =
     { "client_format", func_client_format },
     { "composition_effects", func_composition_effects },
     { "composition_info", func_composition_info },
+    { "composition_output", func_composition_output },
     { "dcomp_detach", func_dcomp_detach },
     { "destroy_frames", func_destroy_frames },
     { "event_poll", func_event_poll },
@@ -57,6 +60,7 @@ const struct test winetest_testlist[] =
     { "remote_materials", func_remote_materials },
     { "resize_frames", func_resize_frames },
     { "scene_cache", func_scene_cache },
+    { "software_renderer", func_software_renderer },
     { "dwm_restart", func_dwm_restart },
     { 0, 0 }
 };

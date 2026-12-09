@@ -44,6 +44,7 @@ extern "C" {
 #include "presenttrace.h"
 #include "dxsurface.h"
 #include "framebuttons.h"
+#include "softrender.h"
 }
 #include <dwmoverlay.h>
 
@@ -1009,6 +1010,38 @@ void SetNativeTraceProvider(IDXGIAdapter1 *Adapter)
     DwmPresentTraceSetIcd(Control);
 }
 
+BOOL SoftwareRendererUsable()
+{
+    SYSTEM_INFO Info;
+    GetNativeSystemInfo(&Info);
+    return DwmSoftwareRendererUsable(Info.wProcessorArchitecture,
+                                     IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE));
+}
+
+BOOL HasHardwareRenderer()
+{
+    typedef HRESULT (WINAPI *CreateFactoryProc)(REFIID, void **);
+    if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
+    CreateFactoryProc CreateFactory = State.Dxgi ?
+        (CreateFactoryProc)GetProcAddress(State.Dxgi, "CreateDXGIFactory1") : NULL;
+    IDXGIFactory1 *Factory = NULL;
+    if (CreateFactory == NULL || !Result(CreateFactory(IID_IDXGIFactory1, (void **)&Factory), "CreateDXGIFactory1"))
+        return FALSE;
+    BOOL Found = FALSE;
+    for (ULONG Index = 0; !Found; ++Index)
+    {
+        IDXGIAdapter1 *Adapter = NULL;
+        if (Factory->EnumAdapters1(Index, &Adapter) != S_OK)
+            break;
+        DXGI_ADAPTER_DESC1 Desc = {};
+        Found = SUCCEEDED(Adapter->GetDesc1(&Desc)) && Desc.VendorId != 0 &&
+                !IsSoftwareAdapter(Desc.AdapterLuid, Desc) && HasNativeDriver(Desc.AdapterLuid);
+        Release(Adapter);
+    }
+    Release(Factory);
+    return Found;
+}
+
 BOOL CheckSharedSurfaceSupport()
 {
     /* An adapter can have a native UMD registered even when D3D11CreateDevice
@@ -1081,7 +1114,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
             BOOL IsSoftware = IsSoftwareAdapter(Desc.AdapterLuid, Desc);
             BOOL OwnsOutput = FALSE;
             if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
-                (Pass < 2 ? !IsSoftware : IsSoftware) &&
+                (Pass < 2 ? !IsSoftware : IsSoftware && SoftwareRendererUsable()) &&
                 (Pass != 3 || SkippedOwner) &&
                 HasNativeDriver(Desc.AdapterLuid))
             {
@@ -2238,6 +2271,12 @@ DwmD3dInitialize(LONG Width, LONG Height)
 }
 
 BOOL DwmD3dIsActive(void) { return State.Active; }
+
+BOOL DwmD3dOutputAvailable(void)
+{
+    LUID Adapter;
+    return QueryPrimaryOutputAdapter(&Adapter) && (SoftwareRendererUsable() || HasHardwareRenderer());
+}
 const char *DwmD3dRendererName(void) { return State.Active ? State.Renderer : NULL; }
 
 static void ReleaseSessionResources(void)
