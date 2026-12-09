@@ -2,6 +2,7 @@
 add_subdirectory(dxdiag)
 add_subdirectory(hal_apic)
 add_subdirectory(interop)
+add_subdirectory(ke_i386)
 add_subdirectory(newdev)
 add_subdirectory(nwifi)
 if(ISAPNP_ENABLE)
