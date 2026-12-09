@@ -12,6 +12,7 @@
 extern void func_dx_client_extent(void);
 extern void func_composition_effects(void);
 extern void func_composition_info(void);
+extern void func_composition_output(void);
 extern void func_dcomp_detach(void);
 extern void func_destroy_frames(void);
 extern void func_motion_cost(void);
@@ -91,6 +92,7 @@ const struct test winetest_testlist[] =
 {
     { "composition_effects", func_composition_effects },
     { "composition_info", func_composition_info },
+    { "composition_output", func_composition_output },
     { "dcomp_detach", func_dcomp_detach },
     { "destroy_frames", func_destroy_frames },
     { "motion_cost", func_motion_cost },
