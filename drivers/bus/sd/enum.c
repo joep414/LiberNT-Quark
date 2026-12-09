@@ -678,7 +678,7 @@ SdBusEnableSdHighSpeed(
     NTSTATUS Status;
     BOOLEAN HsSupported;
 
-    if ((FdoExtension->HostCapabilities & SDHCI_CAP_HIGH_SPEED) == 0)
+    if (FdoExtension->NoHighSpeed || (FdoExtension->HostCapabilities & SDHCI_CAP_HIGH_SPEED) == 0)
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -1525,6 +1525,7 @@ SdBusEnumerateCard(
             }
 
             if (!ForceNoUhs &&
+                !FdoExtension->NoHighSpeed &&
                 !HasSdio &&
                 IsV2 &&
                 SdBusHostSupportsUhs(FdoExtension) &&
@@ -2003,7 +2004,8 @@ SdBusEnumerateCard(
             {
                 DPRINT1("SdBusEnumerateCard: keeping eMMC default timing on 1-bit bus\n");
             }
-            else if ((FdoExtension->HostCapabilities & SDHCI_CAP_HIGH_SPEED) &&
+            else if (!FdoExtension->NoHighSpeed &&
+                     (FdoExtension->HostCapabilities & SDHCI_CAP_HIGH_SPEED) &&
                      (DeviceType & EMMC_DEVICE_TYPE_HS_52))
             {
                 /*
