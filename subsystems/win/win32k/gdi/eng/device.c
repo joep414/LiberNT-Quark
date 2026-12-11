@@ -10,6 +10,7 @@
 #include <win32k.h>
 #include <ntddvdeo.h>
 #include "drivers/wddm/wddm_bridge.h"
+#include "devmodel.h"
 
 DBG_DEFAULT_CHANNEL(EngDev);
 
@@ -676,6 +677,26 @@ EngpRegisterDisconnectedGraphicsDevice(VOID)
     return STATUS_SUCCESS;
 }
 
+static
+BOOLEAN
+EngpIsDxgkrnlDevice(
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    UNICODE_STRING DxgKrnlName = RTL_CONSTANT_STRING(L"\\Device\\DxgKrnl");
+    PFILE_OBJECT DxgFileObject;
+    PDEVICE_OBJECT DxgDeviceObject;
+    BOOLEAN IsDxgkrnl;
+
+    PAGED_CODE();
+    ASSERT(DeviceObject != NULL);
+
+    if (!NT_SUCCESS(IoGetDeviceObjectPointer(&DxgKrnlName, FILE_READ_ATTRIBUTES, &DxgFileObject, &DxgDeviceObject)))
+        return FALSE;
+    IsDxgkrnl = (DeviceObject->DriverObject == DxgDeviceObject->DriverObject);
+    ObDereferenceObject(DxgFileObject);
+    return IsDxgkrnl;
+}
+
 /* Goal of this function is to:
  * - detect new graphic devices (from registry) and initialize them
  * - link primary device and VGA device (if available) using pVgaDevice field
@@ -692,6 +713,7 @@ EngpUpdateGraphicsDeviceList(VOID)
     WCHAR awcBuffer[256];
     NTSTATUS Status;
     PGRAPHICS_DEVICE pGraphicsDevice, pNewPrimaryGraphicsDevice = NULL;
+    ULONG Rank, BestRank;
     ULONG cbValue;
     HKEY hkey;
 
@@ -810,25 +832,18 @@ EngpUpdateGraphicsDeviceList(VOID)
     /* Choose a primary device (if none already exists) */
     if (!gpPrimaryGraphicsDevice)
     {
+        BestRank = 0;
         for (pGraphicsDevice = gpGraphicsDeviceFirst;
              pGraphicsDevice;
              pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
         {
-            if (!EngpHasVgaDriver(pGraphicsDevice) &&
-                EngpIsDisplayAttached(pGraphicsDevice))
+            Rank = EngpPrimaryRank(pGraphicsDevice->VgaDriver,
+                                   pGraphicsDevice->WddmDevice,
+                                   EngpIsDisplayAttached(pGraphicsDevice));
+            if (Rank > BestRank)
             {
+                BestRank = Rank;
                 pNewPrimaryGraphicsDevice = pGraphicsDevice;
-                break;
-            }
-        }
-        for (pGraphicsDevice = gpGraphicsDeviceFirst;
-             pGraphicsDevice && !pNewPrimaryGraphicsDevice;
-             pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
-        {
-            if (!EngpHasVgaDriver(pGraphicsDevice))
-            {
-                pNewPrimaryGraphicsDevice = pGraphicsDevice;
-                break;
             }
         }
         if (!pNewPrimaryGraphicsDevice)
@@ -954,6 +969,63 @@ EngpGetDisplayDriverParameters(
     return Status;
 }
 
+static
+BOOLEAN
+EngpXddmDisplayPresentLocked(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    BOOLEAN Present = FALSE;
+
+    for (pGraphicsDevice = gpGraphicsDeviceFirst;
+         pGraphicsDevice && !Present;
+         pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
+    {
+        Present = EngpCountsAsXddmDisplay(pGraphicsDevice->DeviceObject != NULL,
+                                          pGraphicsDevice->WddmDevice,
+                                          pGraphicsDevice->VgaDriver,
+                                          (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) != 0);
+    }
+    return Present;
+}
+
+static
+BOOLEAN
+EngpXddmDisplayPresent(VOID)
+{
+    BOOLEAN Present;
+
+    EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
+    Present = EngpXddmDisplayPresentLocked();
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    return Present;
+}
+
+static
+BOOLEAN
+EngpIsGraphicsDeviceVisibleLocked(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ BOOLEAN XddmDisplayPresent)
+{
+    return EngpKeepsGraphicsDevice((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0,
+                                   pGraphicsDevice->WddmDevice,
+                                   XddmDisplayPresent);
+}
+
+BOOLEAN
+EngpIsCompositionSupported(VOID)
+{
+    PGRAPHICS_DEVICE pPrimary;
+    BOOLEAN Supported;
+
+    EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
+    pPrimary = gpPrimaryGraphicsDevice;
+    Supported = EngpCompositionSupported(pPrimary != NULL,
+                                         pPrimary != NULL && pPrimary->DeviceObject != NULL,
+                                         pPrimary != NULL && pPrimary->WddmDevice);
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    return Supported;
+}
+
 BOOL
 EngpIsDisplayAttached(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
@@ -973,7 +1045,10 @@ EngpIsDisplayAttached(
         ZwClose(hKey);
     }
     /* The primary device always holds the desktop */
-    return dwAttached != 0 || (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    return EngpMayAttachToDesktop((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0,
+                                  pGraphicsDevice->WddmDevice,
+                                  pGraphicsDevice->WddmDevice && EngpXddmDisplayPresent(),
+                                  dwAttached != 0);
 }
 
 DWORD
@@ -1426,6 +1501,8 @@ EngpRegisterGraphicsDevice(
     pGraphicsDevice->DeviceObject = pDeviceObject;
     pGraphicsDevice->FileObject = pFileObject;
 
+    pGraphicsDevice->WddmDevice = EngpIsDxgkrnlDevice(pDeviceObject);
+
     /* Initialize and register the device with videoprt for Win32k callbacks */
     Win32kCallbacks.PhysDisp = pGraphicsDevice;
     Win32kCallbacks.Callout = NULL;
@@ -1449,7 +1526,7 @@ EngpRegisterGraphicsDevice(
             KeStackAttachProcess(&CsrProcess->Pcb, &ApcState);
         }
     }
-    if (WddmHandOverIsActive())
+    if (EngpOpensThroughWddmHandOver(WddmHandOverIsActive(), pGraphicsDevice->WddmDevice))
         Status = NT_SUCCESS(WddmHandOverInitGdiDevice(pDeviceObject, &Win32kCallbacks)) ? ERROR_SUCCESS : ERROR_NOT_SUPPORTED;
     else
         Status = (NTSTATUS)EngDeviceIoControl((HANDLE)pDeviceObject,
@@ -1481,6 +1558,8 @@ EngpRegisterGraphicsDevice(
                       sizeof(pGraphicsDevice->szNtDeviceName),
                       pustrDeviceName->Buffer,
                       pustrDeviceName->Length);
+
+    pGraphicsDevice->VgaDriver = EngpHasVgaDriver(pGraphicsDevice);
 
     /* Create a Win32 device name (FIXME: virtual devices!) */
     RtlStringCbPrintfW(pGraphicsDevice->szWinDeviceName,
@@ -1553,12 +1632,14 @@ EngpFindGraphicsDevice(
 {
     UNICODE_STRING ustrCurrent;
     PGRAPHICS_DEVICE pGraphicsDevice;
+    BOOLEAN XddmDisplayPresent;
     ULONG i;
     TRACE("EngpFindGraphicsDevice('%wZ', %lu)\n",
            pustrDevice, iDevNum);
 
     /* Lock list */
     EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
+    XddmDisplayPresent = EngpXddmDisplayPresentLocked();
 
     if (pustrDevice && pustrDevice->Buffer)
     {
@@ -1569,7 +1650,8 @@ EngpFindGraphicsDevice(
         {
             /* Compare the device name */
             RtlInitUnicodeString(&ustrCurrent, pGraphicsDevice->szWinDeviceName);
-            if (RtlEqualUnicodeString(&ustrCurrent, pustrDevice, TRUE))
+            if (RtlEqualUnicodeString(&ustrCurrent, pustrDevice, TRUE) &&
+                EngpIsGraphicsDeviceVisibleLocked(pGraphicsDevice, XddmDisplayPresent))
             {
                 break;
             }
@@ -1590,8 +1672,14 @@ EngpFindGraphicsDevice(
     {
         /* Select video adapter by device number */
         for (pGraphicsDevice = gpGraphicsDeviceFirst, i = 0;
-             pGraphicsDevice && i < iDevNum;
-             pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice, i++);
+             pGraphicsDevice;
+             pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
+        {
+            if (!EngpIsGraphicsDeviceVisibleLocked(pGraphicsDevice, XddmDisplayPresent))
+                continue;
+            if (i++ == iDevNum)
+                break;
+        }
     }
 
     /* Unlock list */
