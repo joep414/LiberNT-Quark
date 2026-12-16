@@ -34,7 +34,9 @@ PREFIX = r'''
 #define _Out_
 #define _Inout_
 #define _Out_writes_bytes_(n)
-#define ASSERT(x) ((void)0)
+#define _In_opt_
+#define FORCEINLINE static inline
+#define ASSERT(x) do { if (!(x)) { printf("FAIL assertion %s\n", #x); fflush(stdout); _exit(1); } } while (0)
 #define TRACE_(...) ((void)0)
 #define INFO_(...) ((void)0)
 #define WARN_(...) ((void)0)
@@ -44,6 +46,8 @@ PREFIX = r'''
 #define STATUS_PENDING 0x103
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
 #define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xC0000002)
+#define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010)
+#define STATUS_DEVICE_NOT_READY ((NTSTATUS)0xC00000A3)
 #define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
@@ -105,15 +109,15 @@ typedef struct { ULONG Length, SystemIoBusNumber; INTERFACE_TYPE AdapterInterfac
 typedef struct { ULONG PageSize, NumberOfPhysicalPages; } SYSTEM_BASIC_INFORMATION;
 #define SystemBasicInformation 0
 typedef struct { struct { BOOLEAN (*HwInitialize)(PVOID); PVOID HwResetHw; ULONG HwDeviceExtensionSize; } InitializationData; UNICODE_STRING RegistryPath; } VIDEO_PORT_DRIVER_EXTENSION, *PVIDEO_PORT_DRIVER_EXTENSION;
-typedef struct { struct { BOOLEAN Fdo; } Common; ULONG DeviceNumber, SessionId, DeviceOpened, NumberOfSecondaryDisplays, SystemIoBusNumber, SystemIoSlotNumber, InterruptLevel, InterruptVector; USHORT AdapterNumber; KINTERRUPT_MODE InterruptMode; INTERFACE_TYPE AdapterInterfaceType; PDEVICE_OBJECT PhysicalDeviceObject, NextDeviceObject; PVOID InterruptObject; PVIDEO_PORT_DRIVER_EXTENSION DriverExtension; UNICODE_STRING RegistryPath; LIST_ENTRY ChildDeviceList, HwResetListEntry; char MiniPortDeviceExtension[8]; } VIDEO_PORT_DEVICE_EXTENSION, *PVIDEO_PORT_DEVICE_EXTENSION;
+typedef struct { struct { BOOLEAN Fdo; } Common; ULONG DeviceNumber, SessionId, DeviceOpened, NumberOfSecondaryDisplays, SystemIoBusNumber, SystemIoSlotNumber, InterruptLevel, InterruptVector; volatile LONG AdapterState; BOOLEAN InterruptPresent; USHORT AdapterNumber; KINTERRUPT_MODE InterruptMode; INTERFACE_TYPE AdapterInterfaceType; PDEVICE_OBJECT PhysicalDeviceObject, NextDeviceObject; PVOID InterruptObject; PVIDEO_PORT_DRIVER_EXTENSION DriverExtension; UNICODE_STRING RegistryPath; LIST_ENTRY ChildDeviceList, HwResetListEntry; char MiniPortDeviceExtension[8]; } VIDEO_PORT_DEVICE_EXTENSION, *PVIDEO_PORT_DEVICE_EXTENSION;
 typedef struct { BOOLEAN Present; PDEVICE_OBJECT PhysicalDeviceObject; LIST_ENTRY ListEntry; } VIDEO_PORT_CHILD_EXTENSION, *PVIDEO_PORT_CHILD_EXTENSION;
 typedef struct { ULONG flag; PDEVICE_OBJECT pdo; ULONG HwID; } VIDEO_MONITOR_DEVICE, *PVIDEO_MONITOR_DEVICE;
 typedef struct { PVOID Callout; BOOL bACPI; PDEVICE_OBJECT pPhysDeviceObject; ULONG DualviewFlags; } VIDEO_WIN32K_CALLBACKS, *PVIDEO_WIN32K_CALLBACKS;
 typedef struct { ULONG bEnable, bSuccess; } VIDEO_DEVICE_SESSION_STATUS, *PVIDEO_DEVICE_SESSION_STATUS;
-
+HEADERS
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s: %s\n", Title, #c); fflush(stdout); _exit(1); } } while (0)
 static const char *Title = "";
-static int Cases, Failures, Resets, Forwarded, AddressSpaceFails, AllocationFails, AdapterFails, NoHardware, Blocks;
+static int Cases, Failures, Resets, Forwarded, Published, AddressSpaceFails, AllocationFails, AdapterFails, NoHardware, Blocks;
 static DRIVER_OBJECT Driver;
 static VIDEO_PORT_DRIVER_EXTENSION DriverData;
 static VIDEO_PORT_DEVICE_EXTENSION Extension, SecondExtension;
@@ -141,6 +145,8 @@ static void Reference(PVOID Object, int Change)
         ((PDEVICE_OBJECT)Object)->References += Change;
 }
 #define InterlockedIncrement(x) (++*(x))
+#define InterlockedCompareExchange(p, v, c) __sync_val_compare_and_swap((p), (c), (v))
+#define InterlockedExchange(p, v) __sync_lock_test_and_set((p), (v))
 #define InterlockedExchangePointer(p, v) Exchange((PVOID *)(p), (v))
 static PVOID Exchange(PVOID *Place, PVOID Value) { PVOID Old = *Place; *Place = Value; return Old; }
 static NTSTATUS IntInitializeVideoAddressSpace(void) { return AddressSpaceFails ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS; }
@@ -177,12 +183,13 @@ static BOOLEAN IntIsUefiFbDriver(PDRIVER_OBJECT Object) { return FALSE; }
 static BOOLEAN IntVideoPortHasEarlierVideoDevice(ULONG Number) { return FALSE; }
 static NTSTATUS IntVideoPortEnumBuses(INTERFACE_TYPE Type, ULONG *Bus) { return STATUS_UNSUCCESSFUL; }
 static VP_STATUS VpHwFindAdapter(PVIDEO_PORT_DRIVER_EXTENSION Data, PVIDEO_PORT_DEVICE_EXTENSION Object, PVIDEO_PORT_CONFIG_INFO Info, PUCHAR Again) { return AdapterFails ? ERROR_DEV_NOT_EXIST : NO_ERROR; }
-static BOOLEAN IntVideoPortSetupInterrupt(PDEVICE_OBJECT Object, PVIDEO_PORT_DRIVER_EXTENSION Data, PVIDEO_PORT_CONFIG_INFO Info) { return TRUE; }
+static BOOLEAN IntVideoPortSetupInterrupt(PDEVICE_OBJECT Object, PVIDEO_PORT_DRIVER_EXTENSION Data, PVIDEO_PORT_CONFIG_INFO Info, const VP_INTERRUPT_REPORT *BeforeFind) { return TRUE; }
 static BOOLEAN IntVideoPortSetupTimer(PDEVICE_OBJECT Object, PVIDEO_PORT_DRIVER_EXTENSION Data) { return TRUE; }
 static void IoDisconnectInterrupt(PVOID Interrupt) { }
 static void InitializeListHead(PLIST_ENTRY List) { List->Flink = List->Blink = List; }
 static void ExInterlockedInsertTailList(PLIST_ENTRY List, PLIST_ENTRY Entry, int *Lock) { }
 static NTSTATUS IoReportDetectedDevice(PDRIVER_OBJECT Object, INTERFACE_TYPE Type, ULONG Bus, ULONG Slot, PVOID List, PVOID Requirements, BOOLEAN Assigned, PDEVICE_OBJECT *Result) { return STATUS_SUCCESS; }
+static void IntVideoPortPublishDisplayInterface(PVIDEO_PORT_DEVICE_EXTENSION Data, PDEVICE_OBJECT Object) { CHECK(Data->AdapterState == VpAdapterStarted); Published++; }
 static void IntVideoPortRemoveDeviceMapLink(PVIDEO_PORT_DEVICE_EXTENSION Data) { }
 static void RtlFreeUnicodeString(UNICODE_STRING *String) { }
 NTSTATUS NTAPI IntVideoPortFindAdapter(PDRIVER_OBJECT DriverObject, PVIDEO_PORT_DRIVER_EXTENSION DriverExtension, PDEVICE_OBJECT DeviceObject);
@@ -236,6 +243,9 @@ static void RecoveryUser(void) { CHECK(Control(IOCTL_VIDEO_PREPARE_FOR_EARECOVER
 static void ModeUser(void) { CHECK(Control(IOCTL_VIDEO_QUERY_CURRENT_MODE, UserMode, 0, 64) == STATUS_SUCCESS && Forwarded == 1); }
 
 static void OpenGood(void) { CHECK(IntVideoPortDispatchOpen(&Device, &Request) == STATUS_SUCCESS && Request.Completed && CsrProcess == &Process && ProcessReferences == 1 && Extension.DeviceOpened == 1); }
+static void OpenNotFound(void) { Extension.AdapterState = VpAdapterAdded; CHECK(IntVideoPortDispatchOpen(&Device, &Request) == STATUS_DEVICE_NOT_READY && Request.Completed && !CsrProcess && !Extension.DeviceOpened); }
+static void OpenRemoved(void) { Extension.AdapterState = VpAdapterRemoved; CHECK(IntVideoPortDispatchOpen(&Device, &Request) == STATUS_DEVICE_NOT_READY && Request.Completed && !CsrProcess && !Extension.DeviceOpened); }
+static void OpenChild(void) { Extension.Common.Fdo = FALSE; CHECK(IntVideoPortDispatchOpen(&Device, &Request) == STATUS_INVALID_DEVICE_REQUEST && Request.Completed && !CsrProcess && !Extension.DeviceOpened); }
 static void OpenNoHardware(void) { NoHardware = 1; CHECK(IntVideoPortDispatchOpen(&Device, &Request) == STATUS_UNSUCCESSFUL && Request.Completed && !Extension.DeviceOpened); }
 static void OpenNoSpace(void)
 {
@@ -247,8 +257,8 @@ static void OpenNoSpace(void)
 static void PnpGood(void) { IO_STATUS_BLOCK Block; CHECK(IopInitiatePnpIrp(&Device, &Block, 8, NULL) == STATUS_SUCCESS && !Top.References && PnpIrp.Stack.MinorFunction == 8); }
 static void PnpNoMemory(void) { IO_STATUS_BLOCK Block; AllocationFails = 1; CHECK(IopInitiatePnpIrp(&Device, &Block, 8, NULL) == STATUS_INSUFFICIENT_RESOURCES && !Top.References); }
 
-static void SecondGood(void) { CHECK(VpCreateSecondaryAdapter(&Driver, &DriverData, &Extension) == STATUS_SUCCESS && !Second.Deleted && Extension.NumberOfSecondaryDisplays == 1); }
-static void SecondFails(void) { AdapterFails = 1; CHECK(VpCreateSecondaryAdapter(&Driver, &DriverData, &Extension) == STATUS_UNSUCCESSFUL && Second.Deleted && !Extension.NumberOfSecondaryDisplays); }
+static void SecondGood(void) { CHECK(VpCreateSecondaryAdapter(&Driver, &DriverData, &Extension) == STATUS_SUCCESS && !Second.Deleted && Extension.NumberOfSecondaryDisplays == 1 && SecondExtension.AdapterState == VpAdapterStarted && Published == 1); }
+static void SecondFails(void) { AdapterFails = 1; CHECK(VpCreateSecondaryAdapter(&Driver, &DriverData, &Extension) == STATUS_UNSUCCESSFUL && Second.Deleted && !Extension.NumberOfSecondaryDisplays && SecondExtension.AdapterState == VpAdapterAdded && !Published); }
 
 static void Run(const char *Name, void (*Case)(void))
 {
@@ -285,6 +295,8 @@ int main(void)
     Extension.DriverExtension = &DriverData;
     Extension.PhysicalDeviceObject = &Physical;
     Extension.SessionId = -1;
+    Extension.Common.Fdo = TRUE;
+    Extension.AdapterState = VpAdapterStarted;
     Extension.ChildDeviceList.Flink = &Child.ListEntry;
     Child.ListEntry.Flink = &Gone.ListEntry;
     Gone.ListEntry.Flink = &Extension.ChildDeviceList;
@@ -307,6 +319,9 @@ recovery: good|RecoveryGood
 recovery: from a program|RecoveryUser
 other code: from a program|ModeUser
 open: good|OpenGood
+open: adapter not found yet|OpenNotFound
+open: adapter removed|OpenRemoved
+open: monitor device|OpenChild
 open: no hardware|OpenNoHardware
 open: no address space|OpenNoSpace
 plug and play request: good|PnpGood
@@ -322,7 +337,17 @@ def extract(name, pattern, optional=False):
     return found.group(0) if found else ''
 
 
-parts = [PREFIX, extract('agp.c', r'NTSTATUS\nIopInitiatePnpIrp'),
+def header(name):
+    return re.sub(r'(?m)^#pragma once\n', '', (folder / name).read_text(encoding='latin-1'))
+
+
+def inline(name):
+    found = re.search(r'(?ms)^FORCEINLINE\n\w+\n' + name + r'\(.*?^\}\n', (folder / 'videoprt.h').read_text(encoding='latin-1'))
+    return found.group(0)
+
+
+parts = [PREFIX.replace('HEADERS\n', '\n' + header('intsel.h') + header('vpstate.h') + '\n', 1),
+         inline('VpGetAdapterState'), inline('VpSetAdapterState'), extract('agp.c', r'NTSTATUS\nIopInitiatePnpIrp'),
          extract('videoprt.c', r'static\nNTSTATUS\nVpCreateSecondaryAdapter'),
          extract('videoprt.c', r'NTSTATUS\nNTAPI\nIntVideoPortFindAdapter'),
          extract('dispatch.c', r'NTSTATUS\nNTAPI\nIntVideoPortDispatchOpen'),
