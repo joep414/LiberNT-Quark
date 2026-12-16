@@ -49,13 +49,14 @@ typedef struct { LIST_ENTRY List; PVOID MappedAddress; ULONG NumberOfUchars; PHY
 typedef struct { INTERFACE_TYPE AdapterInterfaceType; ULONG SystemIoBusNumber; PVOID PhysicalDeviceObject; LIST_ENTRY AddressMappingListHead; char MiniPortDeviceExtension[8]; } VIDEO_PORT_DEVICE_EXTENSION, *PVIDEO_PORT_DEVICE_EXTENSION;
 #define VIDEO_PORT_GET_DEVICE_EXTENSION(p) CONTAINING_RECORD((p), VIDEO_PORT_DEVICE_EXTENSION, MiniPortDeviceExtension)
 #define NtCurrentProcess() ((HANDLE)(intptr_t)-1)
-enum { NO_ERROR = 0, ERROR_NOT_ENOUGH_MEMORY = 8, ERROR_INVALID_PARAMETER = 87, PAGE_READWRITE = 4, PagedPool = 1, TAG_VIDEO_PORT = 1 };
+enum { NO_ERROR = 0, ERROR_NOT_ENOUGH_MEMORY = 8, ERROR_INVALID_PARAMETER = 87, PAGE_READWRITE = 4, PAGE_WRITECOMBINE = 0x400, PagedPool = 1, TAG_VIDEO_PORT = 1 };
 enum { VIDEO_MEMORY_SPACE_IO = 1, VIDEO_MEMORY_SPACE_USER_MODE = 2, VIDEO_MEMORY_SPACE_DENSE = 4, VIDEO_MEMORY_SPACE_P6CACHE = 8 };
 
 #define PROCESS ((HANDLE)0x44)
 #define USER_VIEW ((PVOID)0x700000)
 static char Kernel[64];
 static HANDLE ViewProcess;
+static ULONG ViewProtect;
 static int FailUser, FailKernel, FailPool, Unmaps, KernelMaps, Cases, Failures;
 static BOOLEAN IsListEmpty(PLIST_ENTRY l) { return l->Flink == l; }
 static void InsertHeadList(PLIST_ENTRY l, PLIST_ENTRY e) { e->Flink = l->Flink; e->Blink = l; l->Flink->Blink = e; l->Flink = e; }
@@ -70,6 +71,7 @@ static NTSTATUS IntVideoPortMapPhysicalMemory(HANDLE Process, PHYSICAL_ADDRESS a
 {
     if (FailUser) return STATUS_INVALID_PARAMETER;
     ViewProcess = Process;
+    ViewProtect = p;
     *va = USER_VIEW;
     return 0;
 }
@@ -106,6 +108,11 @@ int main(void)
     Expect("no handle releases it from the current process", Unmap(View, NULL) == NO_ERROR && !ViewProcess);
     Expect("a view released twice is an invalid parameter", Unmap(USER_VIEW, NULL) == ERROR_INVALID_PARAMETER);
     Expect("a view of another process is an invalid parameter", Map(PROCESS, 0) == NO_ERROR && Unmap(View, (HANDLE)0x48) == ERROR_INVALID_PARAMETER && ViewProcess == PROCESS);
+    Unmap(USER_VIEW, PROCESS);
+
+    Expect("a mapping in a process is not write-combined unasked", Map(PROCESS, 0) == NO_ERROR && ViewProtect == PAGE_READWRITE);
+    Unmap(USER_VIEW, PROCESS);
+    Expect("a mapping in a process can be write-combined", Map(PROCESS, VIDEO_MEMORY_SPACE_P6CACHE) == NO_ERROR && ViewProtect == (PAGE_READWRITE | PAGE_WRITECOMBINE));
     Unmap(USER_VIEW, PROCESS);
 
     FailUser = 1;
