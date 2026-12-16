@@ -47,6 +47,7 @@ typedef PVOID HANDLE;
 #define _In_opt_
 #define _Inout_
 #define _In_reads_opt_(x)
+#define _Inout_updates_(x)
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define max(a, b) ((a) > (b) ? (a) : (b))
 #define DWM_PRESENT_MAX_MOVES 8u
@@ -202,6 +203,7 @@ int main(void)
 
 program = fixture
 program += extract('display.c', 'DxgkpClipMove')
+program += extract('display.c', 'DxgkpAddPresentDirtyRect')
 program += extract('display.c', 'DxgkpPresentSourceRects')
 program += extract('present.c', 'DxgkpPrepareDetachedDesktopPresent')
 program += harness
