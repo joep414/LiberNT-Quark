@@ -17,4 +17,6 @@ if(Python3_Interpreter_FOUND)
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     add_test(NAME mesa.llvmpipe_shared_cache COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../mesa/llvmpipe-shared-cache-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT})
+    add_test(NAME wined3d.xddm_hal_policy COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/xddm-hal-policy-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()
