@@ -82,6 +82,7 @@ list(APPEND SOURCE
     gdi/eng/multidisp.c
     gdi/eng/pandisp.c
     gdi/eng/paint.c
+    gdi/eng/pathdraw.c
     gdi/eng/pathobj.c
     gdi/eng/pdevobj.c
     gdi/eng/perfcnt.c

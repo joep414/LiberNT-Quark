@@ -72,6 +72,7 @@ typedef struct { LONG left, top, right, bottom; } RECT, RECTL;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 typedef struct { WORD fract; short value; } FIXED;
 typedef struct { FIXED x, y; } POINTFX;
+typedef struct { LONG x, y; } POINTFIX, *PPOINTFIX;
 typedef struct { LONG v[4]; } RECTFX;
 typedef struct { FLONG flags; ULONG count; POINTFX *pptfx; } PATHDATA;
 typedef struct { FLONG fl; ULONG cCurves; } PATHOBJ;
@@ -180,7 +181,7 @@ static void DC_UnlockDc(PDC d) { DcLocks--; }
 #define ASSERT_DC_PREPARED(d) ((void)0)
 static int Blits;
 #define IntUpdateBoundsRect(d, r) ((void)0)
-#define IntFillPolygon(d, s, b, p, n, r, o) TRUE
+#define IntFillPolygon(...) TRUE
 #define IntEngBitBlt(...) TRUE
 #define DC_pmxDeviceToWorld(d) (&(d)->pdcattr->mxWorldToPage)
 #define DC_pszlViewportExt(d) (&(d)->pdcattr->szlViewportExt)
@@ -204,7 +205,7 @@ static BOOL IntWidePenLines(PDC d, PPOINT p, INT n, BOOL c) { if (Scaled || Refu
 #define IntGdiLineMix(d) 0
 #define TranslateCOLORREF(d, c) (c)
 #define IntEngLineToEx(s, c, b, x1, y1, x2, y2, r, m, k, o) (See((POINT[2]){{x1, y1}, {x2, y2}}, NULL, 2), TRUE)
-#define IntEngPolyline(s, c, b, p, n, m, k) (See(p, NULL, n), TRUE)
+#define IntEngPolyline(s, c, b, p, n, m, k, integers) (See(p, NULL, n), TRUE)
 BOOL FASTCALL IntGdiPolyline(DC *dc, LPPOINT pt, int Count);
 static BOOL IntGdiMoveToEx(PDC d, INT x, INT y, LPPOINT p) { d->pdcattr->ptlCurrent.x = x; d->pdcattr->ptlCurrent.y = y; return TRUE; }
 VOID FASTCALL IntGetCurrentPositionEx(PDC d, LPPOINT p) { *p = d->pdcattr->ptlCurrent; }
@@ -233,6 +234,7 @@ static void REGION_Delete(PREGION r) { GDIOBJ_vDeleteObject(&r->BaseObject); }
 #define REGION_UnlockRgn(r) GDIOBJ_vUnlockObject(&(r)->BaseObject)
 static BOOL REGION_SetPolyPolygonRgn(PREGION r, const POINT *p, const ULONG *c, ULONG n, INT m) { ULONG i; if (Refuse()) return FALSE; for (i = 0; i < n; p += c[i++]) See(p, NULL, c[i]); return TRUE; }
 BOOL IntGdiFillRgn(PDC d, PREGION r, PBRUSH b) { return TRUE; }
+BOOL FASTCALL PATH_DriverFill(PDC d, PPATH p, PBRUSH b, BOOL *r) { return FALSE; }
 #define IntGdiExtSelectClipRgn(d, r, m) 1
 #define ERROR 0
 BOOL FASTCALL PATH_FillPathEx(PDC, PPATH, PBRUSH);
