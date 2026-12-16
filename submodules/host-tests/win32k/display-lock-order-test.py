@@ -47,6 +47,7 @@ typedef struct _PDEVOBJ
     union { DRIVER_FUNCTIONS DriverFunctions; DRIVER_FUNCTIONS pfn; };
     PVOID pfnMovePointer, pfnAsyncMovePointer, pldev, pDirectDraw, ppalSurf, hSpooler;
     DHPDEV dhpdev;
+    PVOID hpalRealized;
     LIST_ENTRY DeviceBitmapList;
     PSURFACE pSurface;
     GDIINFO gdiinfo;

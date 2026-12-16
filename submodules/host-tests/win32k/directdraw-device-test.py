@@ -118,6 +118,7 @@ typedef struct _PDEVOBJ
     DEVINFO devinfo;
     DRIVER_FUNCTIONS pfn;
     struct _ENGDIRECTDRAW *pDirectDraw;
+    PVOID hpalRealized;
     LIST_ENTRY DeviceBitmapList;
 } PDEVOBJ, *PPDEVOBJ;
 BOOL EngIsSemaphoreOwnedByCurrentThread(HSEMAPHORE h);
