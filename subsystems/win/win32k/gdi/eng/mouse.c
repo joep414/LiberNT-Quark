@@ -871,6 +871,34 @@ GrepScreenToSurface(
     *py -= ppdev->ptlOrigion.y;
 }
 
+static PSURFACE
+IntCreateAndXorMask(
+    _In_ PSURFACE psurfAnd)
+{
+    SIZEL sizl = { psurfAnd->SurfObj.sizlBitmap.cx, psurfAnd->SurfObj.sizlBitmap.cy * 2 };
+    RECTL rcl = { 0, 0, sizl.cx, psurfAnd->SurfObj.sizlBitmap.cy };
+    POINTL ptl = { 0, 0 };
+    PSURFACE psurf;
+    HBITMAP hbm;
+
+    ASSERT(psurfAnd->SurfObj.iBitmapFormat == BMF_1BPP);
+
+    hbm = EngCreateBitmap(sizl, WIDTH_BYTES_ALIGN32(sizl.cx, 1), BMF_1BPP, BMF_TOPDOWN, NULL);
+    if (!hbm)
+        return NULL;
+
+    psurf = SURFACE_ShareLockSurface(hbm);
+    if (!psurf || !IntEngCopyBits(&psurf->SurfObj, &psurfAnd->SurfObj, NULL, NULL, &rcl, &ptl))
+    {
+        EngDeleteSurface((HSURF)hbm);
+        if (psurf)
+            SURFACE_ShareUnlockSurface(psurf);
+        return NULL;
+    }
+
+    return psurf;
+}
+
 ULONG
 NTAPI
 GreSetPointerShape(
@@ -884,7 +912,7 @@ GreSetPointerShape(
     _In_ FLONG fl)
 {
     PDC pdc;
-    PSURFACE psurf, psurfMask, psurfColor;
+    PSURFACE psurf, psurfMask, psurfColor, psurfAndXor = NULL;
     EXLATEOBJ exlo;
     ULONG ulResult = 0;
 
@@ -945,6 +973,16 @@ GreSetPointerShape(
     }
     GrepScreenToSurface(pdc->ppdev, &x, &y);
 
+    /* Drivers take a mask of twice the height of the color bitmap */
+    if (psurfMask && psurfColor && psurfMask->SurfObj.sizlBitmap.cy == psurfColor->SurfObj.sizlBitmap.cy)
+    {
+        psurfAndXor = IntCreateAndXorMask(psurfMask);
+        SURFACE_ShareUnlockSurface(psurfMask);
+        psurfMask = psurfAndXor;
+        if (!psurfMask)
+            goto cleanup;
+    }
+
     /* Call the driver or eng function */
     ulResult = IntEngSetPointerShape(&psurf->SurfObj,
                                      psurfMask ? &psurfMask->SurfObj : NULL,
@@ -957,7 +995,10 @@ GreSetPointerShape(
                                      &pdc->ppdev->Pointer.Exclude,
                                      fl | SPS_CHANGE);
 
-    /* Cleanup */
+cleanup:
+    if (psurfAndXor)
+        EngDeleteSurface((HSURF)psurfAndXor->BaseObject.hHmgr);
+
     if (psurfColor)
     {
         EXLATEOBJ_vCleanup(&exlo);
