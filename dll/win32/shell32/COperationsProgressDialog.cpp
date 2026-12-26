@@ -125,6 +125,18 @@ public:
     ~ProgressLock() { LeaveCriticalSection(m_Lock); }
 };
 
+void AnswerSentMessages()
+{
+    MSG msg;
+    PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+}
+
+void WaitAnsweringSentMessages(HANDLE handle)
+{
+    while (MsgWaitForMultipleObjectsEx(1, &handle, INFINITE, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0 + 1)
+        AnswerSentMessages();
+}
+
 UINT Percentage(ULONGLONG current, ULONGLONG total)
 {
     if (!total) return 0;
@@ -369,7 +381,7 @@ HRESULT COperationsProgressDialog::Start(HWND owner, DWORD flags, BOOL modern)
     }
     if (m_Thread)
     {
-        WaitForSingleObject(m_Thread, INFINITE);
+        WaitAnsweringSentMessages(m_Thread);
         CloseHandle(m_Thread);
         m_Thread = NULL;
     }
@@ -385,7 +397,7 @@ HRESULT COperationsProgressDialog::Start(HWND owner, DWORD flags, BOOL modern)
         Release();
         return hr;
     }
-    WaitForSingleObject(m_Ready, INFINITE);
+    WaitAnsweringSentMessages(m_Ready);
     CloseHandle(m_Ready);
     m_Ready = NULL;
     {
@@ -423,7 +435,7 @@ STDMETHODIMP COperationsProgressDialog::StopProgressDialog()
         // Dispatch COM calls while waiting; the UI may be using the shell taskbar proxy.
         DWORD index;
         HRESULT hr = CoWaitForMultipleHandles(0, INFINITE, 1, &m_Thread, &index);
-        if (FAILED(hr)) WaitForSingleObject(m_Thread, INFINITE);
+        if (FAILED(hr)) WaitAnsweringSentMessages(m_Thread);
         CloseHandle(m_Thread);
         m_Thread = NULL;
     }
@@ -519,6 +531,7 @@ STDMETHODIMP COperationsProgressDialog::GetMilliseconds(ULONGLONG *elapsed, ULON
 STDMETHODIMP COperationsProgressDialog::GetOperationStatus(PDOPSTATUS *status)
 {
     if (!status) return E_POINTER;
+    AnswerSentMessages();
     ProgressLock lock(&m_Lock);
     *status = m_Status;
     return S_OK;
@@ -540,6 +553,7 @@ STDMETHODIMP COperationsProgressDialog::SetAnimation(HINSTANCE instance, UINT re
 
 BOOL STDMETHODCALLTYPE COperationsProgressDialog::HasUserCancelled()
 {
+    AnswerSentMessages();
     ProgressLock lock(&m_Lock);
     return m_Cancelled;
 }

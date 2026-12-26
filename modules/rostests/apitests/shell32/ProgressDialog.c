@@ -15,7 +15,7 @@
 
 static HWND g_Dialog;
 static HANDLE g_Entered, g_Updated, g_Left;
-static LONG g_Armed;
+static LONG g_Armed, g_Answered;
 static DWORD g_WaitResult = WAIT_FAILED;
 
 static LRESULT CALLBACK CallWndProc(int Code, WPARAM wParam, LPARAM lParam)
@@ -84,6 +84,77 @@ static void CheckRunningDialog(IProgressDialog *Dialog)
     IOleWindow_Release(Window);
 }
 
+static LRESULT CALLBACK OwnerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_APP)
+        InterlockedExchange(&g_Answered, 1);
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static DWORD WINAPI SenderThread(void *Parameter)
+{
+    SendMessageW((HWND)Parameter, WM_APP, 0, 0);
+    return 0;
+}
+
+static void CheckMessageDuringOperation(IProgressDialog *Dialog, HWND Owner)
+{
+    HANDLE Thread;
+
+    SetWindowLongPtrW(Owner, GWLP_WNDPROC, (LONG_PTR)OwnerProc);
+    Thread = CreateThread(NULL, 0, SenderThread, Owner, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (!Thread)
+        return;
+    /* A message that is never answered leaves this loop running, which the guard of the caller reports */
+    while (!InterlockedCompareExchange(&g_Answered, 0, 0))
+        IProgressDialog_HasUserCancelled(Dialog);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
+}
+
+static DWORD WINAPI OwnerThread(void *Parameter)
+{
+    IProgressDialog *Dialog = NULL;
+    HWND Owner;
+    HRESULT Hr;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    Owner = CreateWindowW(L"Static", L"Progress dialog owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                          0, 0, 300, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Owner != NULL, "CreateWindow failed with %lu\n", GetLastError());
+    SetActiveWindow(Owner);
+    ok(GetActiveWindow() == Owner, "The owner is not active\n");
+    Hr = CoCreateInstance(&CLSID_ProgressDialog, NULL, CLSCTX_INPROC_SERVER,
+                          &IID_IProgressDialog, (void **)&Dialog);
+    ok(Hr == S_OK, "Creating the progress dialog returned %#lx\n", Hr);
+    if (SUCCEEDED(Hr))
+    {
+        Hr = IProgressDialog_StartProgressDialog(Dialog, Owner, NULL, PROGDLG_NORMAL, NULL);
+        ok(Hr == S_OK, "StartProgressDialog returned %#lx\n", Hr);
+        CheckMessageDuringOperation(Dialog, Owner);
+        Hr = IProgressDialog_StopProgressDialog(Dialog);
+        ok(Hr == S_OK, "StopProgressDialog returned %#lx\n", Hr);
+        IProgressDialog_Release(Dialog);
+    }
+    DestroyWindow(Owner);
+    CoUninitialize();
+    return 0;
+}
+
+static void CheckOwnerOnCallingThread(void)
+{
+    HANDLE Thread = CreateThread(NULL, 0, OwnerThread, NULL, 0, NULL);
+    DWORD Wait;
+
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (!Thread)
+        return;
+    Wait = WaitForSingleObject(Thread, HANG_GUARD);
+    ok(Wait == WAIT_OBJECT_0, "The dialog and the thread of its owner wait for each other, wait %#lx\n", Wait);
+    CloseHandle(Thread);
+}
+
 START_TEST(ProgressDialog)
 {
     IProgressDialog *Dialog = NULL;
@@ -118,4 +189,6 @@ START_TEST(ProgressDialog)
     if (g_Left)
         CloseHandle(g_Left);
     CoUninitialize();
+
+    CheckOwnerOnCallingThread();
 }
