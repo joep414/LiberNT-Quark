@@ -799,6 +799,7 @@ IntVideoPortInbvCleanup(
     // HANDLE ThreadHandle;
 
     DeviceExtension = (PVIDEO_PORT_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
+    KeWaitForMutexObject(&DeviceExtension->DeviceLock, Executive, KernelMode, FALSE, NULL);
     if ((DeviceExtension->DeviceOpened >= 1) &&
         (InterlockedDecrement((PLONG)&DeviceExtension->DeviceOpened) == 0))
     {
@@ -807,6 +808,7 @@ IntVideoPortInbvCleanup(
         IntVideoPortResetDisplayParametersEx(80, 50, FALSE);
         // or InbvAcquireDisplayOwnership(); ?
     }
+    KeReleaseMutex(&DeviceExtension->DeviceLock, FALSE);
 
 #if 0
     // TODO: Find the best way to communicate the request.
@@ -946,7 +948,14 @@ IntVideoPortDispatchOpen(
     // FIXME: (Re-)initialize INBV only if DeviceObject doesn't belong to a mirror driver.
     IntVideoPortInbvInitialize();
 
-    if (DriverExtension->InitializationData.HwInitialize(&DeviceExtension->MiniPortDeviceExtension))
+    /* HwInitialize resets the hardware, so only the open that takes an idle adapter into use may call it */
+    KeWaitForMutexObject(&DeviceExtension->DeviceLock, Executive, KernelMode, FALSE, NULL);
+    if (DeviceExtension->DeviceOpened != 0)
+    {
+        Status = STATUS_SUCCESS;
+        InterlockedIncrement((PLONG)&DeviceExtension->DeviceOpened);
+    }
+    else if (DriverExtension->InitializationData.HwInitialize(&DeviceExtension->MiniPortDeviceExtension))
     {
         Status = STATUS_SUCCESS;
         InterlockedIncrement((PLONG)&DeviceExtension->DeviceOpened);
@@ -958,6 +967,7 @@ IntVideoPortDispatchOpen(
     {
         Status = STATUS_UNSUCCESSFUL;
     }
+    KeReleaseMutex(&DeviceExtension->DeviceLock, FALSE);
 
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = FILE_OPENED;

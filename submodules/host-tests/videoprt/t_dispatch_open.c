@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The video port opens an adapter only once its miniport found it, and never a monitor device
+ * PURPOSE:     The video port opens an adapter only once its miniport found it, never a monitor device, and initializes it on the first open alone
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -9,11 +9,37 @@
 #include <hostrt.h>
 
 PKPROCESS CsrProcess;
+LIST_ENTRY HwResetAdaptersList;
+KSPIN_LOCK HwResetAdaptersLock;
 
 static KPROCESS Process;
 static LONG ProcessReferences;
 static BOOLEAN NoHardware, AddressSpaceFails;
 static ULONG Completed;
+static ULONG Initializations;
+static ULONG Enumerations;
+static LONG LockDepth;
+
+static VIDEO_PORT_DRIVER_EXTENSION Driver;
+static VIDEO_PORT_DEVICE_EXTENSION Adapter;
+static DEVICE_OBJECT AdapterDevice = { .DeviceExtension = &Adapter };
+
+NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
+                                     PLARGE_INTEGER Timeout)
+{
+    HOST_CHECK(Object == &Adapter.DeviceLock);
+    HOST_CHECK(Timeout == NULL);
+    LockDepth++;
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI KeReleaseMutex(PKMUTEX Mutex, BOOLEAN Wait)
+{
+    HOST_CHECK(Mutex == &Adapter.DeviceLock);
+    HOST_CHECK(LockDepth > 0);
+    LockDepth--;
+    return 0;
+}
 
 PEPROCESS NTAPI IoGetCurrentProcess(VOID)
 {
@@ -44,12 +70,19 @@ NTSTATUS NTAPI PsCreateSystemThread(PHANDLE ThreadHandle, ULONG DesiredAccess, P
     return STATUS_NOT_IMPLEMENTED;
 }
 
+BOOLEAN FASTCALL KeTestSpinLock(PKSPIN_LOCK SpinLock)
+{
+    HOST_CHECK(SpinLock == &HwResetAdaptersLock);
+    return TRUE;
+}
+
 VOID NTAPI InbvNotifyDisplayOwnershipLost(INBV_RESET_DISPLAY_PARAMETERS Callback)
 {
 }
 
 VP_STATUS NTAPI VideoPortEnumerateChildren(PVOID HwDeviceExtension, PVOID Reserved)
 {
+    Enumerations++;
     return NO_ERROR;
 }
 
@@ -60,12 +93,11 @@ VOID FASTCALL IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
 
 static BOOLEAN NTAPI HwInitialize(PVOID HwDeviceExtension)
 {
+    HOST_CHECK_MSG(LockDepth == 1, "the miniport initializes with the device lock held");
+    HOST_CHECK_MSG(Adapter.DeviceOpened == 0, "the miniport initializes an adapter that is open %u times", Adapter.DeviceOpened);
+    Initializations++;
     return !NoHardware;
 }
-
-static VIDEO_PORT_DRIVER_EXTENSION Driver;
-static VIDEO_PORT_DEVICE_EXTENSION Adapter;
-static DEVICE_OBJECT AdapterDevice = { .DeviceExtension = &Adapter };
 
 static NTSTATUS Open(const char *Name, BOOLEAN Fdo, VP_ADAPTER_STATE State)
 {
@@ -81,11 +113,31 @@ static NTSTATUS Open(const char *Name, BOOLEAN Fdo, VP_ADAPTER_STATE State)
     CsrProcess = NULL;
     ProcessReferences = 0;
     Completed = 0;
+    Initializations = 0;
+    Enumerations = 0;
 
     Status = IntVideoPortDispatchOpen(&AdapterDevice, &Irp);
     HOST_CHECK_MSG(Completed == 1, "%s: the open is completed once", Name);
     HOST_CHECK_MSG(Irp.IoStatus.Status == Status, "%s: the open completes with its status", Name);
+    HOST_CHECK_MSG(LockDepth == 0, "%s: the open releases the device lock", Name);
     return Status;
+}
+
+static NTSTATUS OpenAgain(VOID)
+{
+    IRP Irp;
+
+    RtlZeroMemory(&Irp, sizeof(Irp));
+    return IntVideoPortDispatchOpen(&AdapterDevice, &Irp);
+}
+
+static VOID Close(VOID)
+{
+    IRP Irp;
+
+    RtlZeroMemory(&Irp, sizeof(Irp));
+    HOST_CHECK(IntVideoPortDispatchClose(&AdapterDevice, &Irp) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(LockDepth == 0, "a close releases the device lock");
 }
 
 int main(void)
@@ -124,6 +176,28 @@ int main(void)
     HOST_CHECK_MSG(Status == STATUS_UNSUCCESSFUL, "an open without a video address space gives 0x%08x", Status);
     HOST_CHECK_MSG(CsrProcess == NULL && ProcessReferences == 0, "a failed address space releases the process");
     HOST_CHECK_MSG(Adapter.DeviceOpened == 0, "an adapter without a video address space is not opened");
+
+    InitializeListHead(&HwResetAdaptersList);
+    Status = Open("first", TRUE, VpAdapterStarted);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Initializations == 1, "the first open initializes the adapter once");
+    HOST_CHECK_MSG(Enumerations == 1, "the first open enumerates the monitors once");
+
+    Status = OpenAgain();
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "an open of an adapter in use fails with 0x%08x", Status);
+    HOST_CHECK_MSG(Initializations == 1, "an open of an adapter in use initializes it again");
+    HOST_CHECK_MSG(Enumerations == 1, "an open of an adapter in use enumerates its monitors again");
+    HOST_CHECK_MSG(Adapter.DeviceOpened == 2, "an adapter opened twice counts %u opens", Adapter.DeviceOpened);
+
+    Close();
+    HOST_CHECK_MSG(Adapter.DeviceOpened == 1, "an adapter with one open left counts %u", Adapter.DeviceOpened);
+    Status = OpenAgain();
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Initializations == 1, "an adapter still in use is not initialized again");
+
+    Close();
+    Close();
+    HOST_CHECK_MSG(Adapter.DeviceOpened == 0, "a closed adapter counts %u opens", Adapter.DeviceOpened);
+    Status = OpenAgain();
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Initializations == 2, "the first open after the last close initializes the adapter");
 
     return HOST_CHECK_DONE();
 }
