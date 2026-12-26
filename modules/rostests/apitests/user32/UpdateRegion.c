@@ -9,6 +9,7 @@
 
 static BOOL ValidatePaint;
 static UINT PaintCount;
+static UINT ChildPaintCount;
 
 static LRESULT CALLBACK PaintProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -24,6 +25,98 @@ static LRESULT CALLBACK PaintProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+static LRESULT CALLBACK ChildProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    if (msg == WM_PAINT)
+    {
+        PAINTSTRUCT ps;
+        ++ChildPaintCount;
+        BeginPaint(hwnd, &ps);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+static void DrainMessages(void)
+{
+    MSG msg;
+    UINT i;
+
+    for (i = 0; i < 1000 && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE); ++i)
+        DispatchMessageW(&msg);
+    ok(i < 1000, "The message queue never became empty\n");
+}
+
+static void Test_HiddenAncestor(void)
+{
+    static const WCHAR ClassName[] = L"UpdateRegionHiddenAncestor";
+    WNDCLASSW wc = {0};
+    HWND parent, middle, child;
+    MSG msg;
+
+    wc.lpfnWndProc = ChildProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = ClassName;
+    if (!RegisterClassW(&wc))
+    {
+        skip("RegisterClassW failed: %lu\n", GetLastError());
+        return;
+    }
+    parent = CreateWindowW(L"Static", L"Hidden ancestor", WS_OVERLAPPEDWINDOW, 0, 0, 300, 200, NULL, NULL, wc.hInstance, NULL);
+    middle = CreateWindowW(L"Static", NULL, WS_CHILD | WS_VISIBLE, 0, 0, 200, 100, parent, NULL, wc.hInstance, NULL);
+    child = CreateWindowW(ClassName, NULL, WS_CHILD | WS_VISIBLE, 0, 0, 260, 140, middle, NULL, wc.hInstance, NULL);
+    ok(parent && middle && child, "Creating the windows failed: %lu\n", GetLastError());
+    if (!parent || !middle || !child) goto Cleanup;
+
+    /* The window is hidden before its first paint, and the child is larger than its parent. */
+    ChildPaintCount = 0;
+    ShowWindow(parent, SW_SHOWNOACTIVATE);
+    InvalidateRect(child, NULL, TRUE);
+    ShowWindow(parent, SW_HIDE);
+    DrainMessages();
+    ok(ChildPaintCount == 0, "A child of a hidden window was painted %u times\n", ChildPaintCount);
+    ok(!(HIWORD(GetQueueStatus(QS_PAINT)) & QS_PAINT), "A paint is pending for a hidden window\n");
+
+    ShowWindow(parent, SW_SHOWNOACTIVATE);
+    DrainMessages();
+    ok(ChildPaintCount == 1, "The child was painted %u times after the show\n", ChildPaintCount);
+
+    /* A direct parent that is hidden counts the same as one further up. */
+    ChildPaintCount = 0;
+    InvalidateRect(child, NULL, TRUE);
+    ShowWindow(middle, SW_HIDE);
+    ok(!PeekMessageW(&msg, child, WM_PAINT, WM_PAINT, PM_REMOVE), "Got WM_PAINT for a child of a hidden window\n");
+    DrainMessages();
+    ok(ChildPaintCount == 0, "A child of a hidden window was painted %u times\n", ChildPaintCount);
+    ShowWindow(middle, SW_SHOW);
+    DrainMessages();
+    ok(ChildPaintCount == 1, "The child was painted %u times after the show\n", ChildPaintCount);
+
+    /* Destroying a child with a pending update leaves no paint behind. */
+    InvalidateRect(child, NULL, TRUE);
+    ShowWindow(parent, SW_HIDE);
+    DestroyWindow(child);
+    child = NULL;
+    ShowWindow(parent, SW_SHOWNOACTIVATE);
+    DrainMessages();
+    ok(!(HIWORD(GetQueueStatus(QS_PAINT)) & QS_PAINT), "A paint is pending for a destroyed window\n");
+
+    /* Turning off the redraw of a window holds back its children as well. */
+    child = CreateWindowW(ClassName, NULL, WS_CHILD | WS_VISIBLE, 0, 0, 260, 140, middle, NULL, wc.hInstance, NULL);
+    DrainMessages();
+    ChildPaintCount = 0;
+    InvalidateRect(child, NULL, TRUE);
+    DefWindowProcW(middle, WM_SETREDRAW, FALSE, 0);
+    DrainMessages();
+    ok(ChildPaintCount == 0, "A child was painted %u times while the redraw was off\n", ChildPaintCount);
+    DefWindowProcW(middle, WM_SETREDRAW, TRUE, 0);
+
+Cleanup:
+    if (parent) DestroyWindow(parent);
+    UnregisterClassW(ClassName, wc.hInstance);
 }
 
 START_TEST(UpdateRegion)
@@ -95,4 +188,6 @@ Destroy:
     ok(DestroyWindow(hwnd), "DestroyWindow failed: %lu\n", GetLastError());
 Cleanup:
     ok(UnregisterClassW(wc.lpszClassName, wc.hInstance), "UnregisterClassW failed: %lu\n", GetLastError());
+
+    Test_HiddenAncestor();
 }

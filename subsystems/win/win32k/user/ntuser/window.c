@@ -788,7 +788,7 @@ LRESULT co_UserFreeWindow(PWND Window,
    //// Now kill those remaining "PAINTING BUG: Thread marked as containing dirty windows" spam!!!
    if ( Window->hrgnUpdate != NULL || Window->state & WNDS_INTERNALPAINT )
    {
-      if (Window->style & WS_VISIBLE)
+      if (IntIsVisibleInParents(Window))
          MsqDecPaintCountQueue(Window->head.pti);
       if (Window->hrgnUpdate > HRGN_WINDOW && GreIsHandleValid(Window->hrgnUpdate))
       {

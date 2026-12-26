@@ -313,7 +313,7 @@ IntGetNCUpdateRgn(PWND Window, BOOL Validate)
             GreDeleteObject(Window->hrgnUpdate);
             Window->state &= ~WNDS_UPDATEDIRTY;
             Window->hrgnUpdate = NULL;
-            if (!(Window->state & WNDS_INTERNALPAINT) && (Window->style & WS_VISIBLE))
+            if (!(Window->state & WNDS_INTERNALPAINT) && IntIsVisibleInParents(Window))
                MsqDecPaintCountQueue(Window->head.pti);
          }
       }
@@ -429,7 +429,7 @@ IntDropUpdateRgnOutsideClient(PWND Window)
    GreDeleteObject(Window->hrgnUpdate);
    Window->hrgnUpdate = NULL;
    Window->state &= ~(WNDS_UPDATEDIRTY|WNDS_ERASEBACKGROUND);
-   if (!(Window->state & WNDS_INTERNALPAINT) && (Window->style & WS_VISIBLE))
+   if (!(Window->state & WNDS_INTERNALPAINT) && IntIsVisibleInParents(Window))
       MsqDecPaintCountQueue(Window->head.pti);
 }
 
@@ -577,7 +577,7 @@ co_IntUpdateWindows(PWND Wnd, ULONG Flags, BOOL Recurse)
       {
           Wnd->state &= ~WNDS_INTERNALPAINT;
 
-          if (Wnd->hrgnUpdate == NULL && (Wnd->style & WS_VISIBLE))
+          if (Wnd->hrgnUpdate == NULL && IntIsVisibleInParents(Wnd))
              MsqDecPaintCountQueue(Wnd->head.pti);
       }
 
@@ -1307,11 +1307,52 @@ co_IntWaitForExposedPaint(HRGN hrgnExposed)
 }
 
 BOOL FASTCALL
+IntIsVisibleInParents(PWND Wnd)
+{
+   for (; Wnd != NULL; Wnd = Wnd->spwndParent)
+   {
+      if (!(Wnd->style & WS_VISIBLE))
+         return FALSE;
+   }
+   return TRUE;
+}
+
+BOOL FASTCALL
 IntIsWindowDirty(PWND Wnd)
 {
-   return ( Wnd->style & WS_VISIBLE &&
-           ( Wnd->hrgnUpdate != NULL ||
-             Wnd->state & WNDS_INTERNALPAINT ) );
+   return (Wnd->hrgnUpdate != NULL || (Wnd->state & WNDS_INTERNALPAINT)) &&
+          IntIsVisibleInParents(Wnd);
+}
+
+static
+VOID
+IntUpdatePaintCountTree(PWND Root, BOOL Visible)
+{
+   PWND Wnd = Root;
+
+   for (;;)
+   {
+      if (Wnd == Root || (Wnd->style & WS_VISIBLE))
+      {
+         if (Wnd->hrgnUpdate != NULL || (Wnd->state & WNDS_INTERNALPAINT))
+         {
+            if (Visible)
+               MsqIncPaintCountQueue(Wnd->head.pti);
+            else
+               MsqDecPaintCountQueue(Wnd->head.pti);
+         }
+         if (Wnd->spwndChild != NULL)
+         {
+            Wnd = Wnd->spwndChild;
+            continue;
+         }
+      }
+      while (Wnd != Root && Wnd->spwndNext == NULL)
+         Wnd = Wnd->spwndParent;
+      if (Wnd == Root)
+         return;
+      Wnd = Wnd->spwndNext;
+   }
 }
 
 VOID FASTCALL
@@ -1319,12 +1360,9 @@ IntUpdatePaintCountVisibility(PWND Wnd, BOOL Visible)
 {
    if (!(Wnd->style & WS_VISIBLE) == !Visible)
       return;
-   if (Wnd->hrgnUpdate == NULL && !(Wnd->state & WNDS_INTERNALPAINT))
+   if (Wnd->spwndParent != NULL && !IntIsVisibleInParents(Wnd->spwndParent))
       return;
-   if (Visible)
-      MsqIncPaintCountQueue(Wnd->head.pti);
-   else
-      MsqDecPaintCountQueue(Wnd->head.pti);
+   IntUpdatePaintCountTree(Wnd, Visible);
 }
 
 /*
@@ -1343,6 +1381,8 @@ IntFindWindowToRepaint(PWND Window, PTHREADINFO Thread)
 
    for (; Window != NULL; Window = Window->spwndNext)
    {
+      if (!(Window->style & WS_VISIBLE))
+         continue;
       if (IntWndBelongsToThread(Window, Thread))
       {
          if (IntIsWindowDirty(Window))
@@ -1967,7 +2007,7 @@ IntBeginPaint(PWND Window, PPAINTSTRUCT Ps)
    RECTL_vSetEmptyRect(&rcUpdate);
    if (Window->hrgnUpdate != NULL)
    {
-      if (Window->style & WS_VISIBLE)
+      if (IntIsVisibleInParents(Window))
          MsqDecPaintCountQueue(Window->head.pti);
       IntGdiSetRegionOwner(Window->hrgnUpdate, GDI_OBJ_HMGR_POWNED);
       if (bParentDC)
@@ -1980,7 +2020,7 @@ IntBeginPaint(PWND Window, PPAINTSTRUCT Ps)
    }
    else
    {
-      if ((Window->state & WNDS_INTERNALPAINT) && (Window->style & WS_VISIBLE))
+      if ((Window->state & WNDS_INTERNALPAINT) && IntIsVisibleInParents(Window))
          MsqDecPaintCountQueue(Window->head.pti);
    }
 

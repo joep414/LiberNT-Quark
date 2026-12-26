@@ -24,6 +24,7 @@ BOOL FASTCALL co_UserGetUpdateRect(PWND, PRECT, BOOL);
 VOID FASTCALL co_IntPaintWindows(PWND Window, ULONG Flags, BOOL Recurse);
 VOID FASTCALL IntSendSyncPaint(PWND, ULONG);
 VOID FASTCALL co_IntUpdateWindows(PWND, ULONG, BOOL);
+BOOL FASTCALL IntIsVisibleInParents(PWND);
 BOOL FASTCALL IntIsWindowDirty(PWND);
 VOID FASTCALL IntUpdatePaintCountVisibility(PWND, BOOL);
 BOOL FASTCALL IntEndPaint(PWND,PPAINTSTRUCT);
